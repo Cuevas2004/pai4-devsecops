@@ -94,6 +94,8 @@ jobs:
     needs: [build, sast, sca]
     if: always() && needs.build.result == 'success'   # los jobs de análisis no bloquean (modo aviso)
     steps:
+      # Necesario para disponer de zap/zap-automation.yaml en el runner.
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: image
@@ -103,7 +105,7 @@ jobs:
           docker run -d --name staging -p $APP_PORT:3000 $IMAGE_NAME:${{ github.sha }}
       - name: Esperar a que la app responda
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -sf http://localhost:$APP_PORT/rest/admin/application-version && exit 0
             sleep 5
           done
@@ -121,16 +123,26 @@ jobs:
       - name: ZAP - escaneo DAST contra localhost
         continue-on-error: true
         run: |
+          set -o pipefail
+          test -f zap/zap-automation.yaml || { echo "::error::Falta zap/zap-automation.yaml en el runner"; exit 1; }
           docker run --rm --network host \
             -v "$PWD/zap/zap-automation.yaml:/zap/wrk/zap-automation.yaml:ro" \
             -v "$PWD/reports:/zap/wrk/reports:rw" \
             "$ZAP_IMAGE" \
-            zap.sh -cmd -config proxy.port=8090 -autorun /zap/wrk/zap-automation.yaml
+            zap.sh -cmd -config proxy.port=8090 -autorun /zap/wrk/zap-automation.yaml \
+            2>&1 | tee reports/zap.log
       - name: Comprobar informes ZAP
         if: always()
         run: |
-          ls -l reports
-          test -s reports/zap-report.json || { echo "::error::No se generó zap-report.json"; exit 1; }
+          ls -l reports || true
+          if [ ! -s reports/zap-report.json ]; then
+            if [ -f reports/zap.log ]; then
+              echo "::error::ZAP no generó zap-report.json. Últimas líneas: $(tail -5 reports/zap.log | tr '\n' ' ' | cut -c1-500)"
+            else
+              echo "::error::No se generó zap-report.json ni zap.log"
+            fi
+            exit 1
+          fi
           test -s reports/zap-report.xml || echo "::warning::No se generó zap-report.xml"
       - uses: actions/upload-artifact@v4
         if: always()
