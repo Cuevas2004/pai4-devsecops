@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from defectdojo_client import DefectDojoClient, DefectDojoError
-from dependency_check import convert_file
+from dependency_check_to_xml import convert_file
 
 REPORTS = [
     (("semgrep-report.json",), "Semgrep JSON Report", "SAST"),
